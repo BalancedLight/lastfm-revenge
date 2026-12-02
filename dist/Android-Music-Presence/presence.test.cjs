@@ -53,3 +53,11 @@ test("saved cover is resolved once, and a late result cannot overwrite an inacti
  h.tick();h.reply({...track,album:"Second"});a.equal(h.assets.length,2);h.tick();h.reply({status:"idle"});
  h.assets[1](["mp:external/late"]);await new Promise(setImmediate);a.equal(h.events.at(-1).activity,null);
 });
+test("automatic cover needs no saved URL and publishes after Discord resolves it",async()=>{
+ const h=harness();h.plugin.onLoad();const track={status:"playing",title:"Real track",artist:"Artist",album:"Album"};
+ h.reply({...track,coverStatus:"uploading"});a.equal(h.assets.length,0);
+ const ready={...track,coverStatus:"ready",coverUrl:"https://relay.example.org/covers/"+"a".repeat(64)+".jpg"};
+ h.tick();h.reply(ready);a.equal(h.assets.length,1);h.assets[0](["mp:external/automatic"]);await new Promise(setImmediate);
+ h.tick();h.reply(ready);a.equal(h.events.at(-1).activity.assets.large_image,"mp:external/automatic");
+ h.tick();h.reply({...track,title:"Next",coverStatus:"no_cover"});a.equal(h.events.at(-1).activity.assets,undefined);
+});

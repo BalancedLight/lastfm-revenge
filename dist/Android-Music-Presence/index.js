@@ -57,7 +57,8 @@
     if (data && data.status === "playing" && title) {
       coverKey=album?JSON.stringify([artist,album]):JSON.stringify([artist,"",title]);
       coverLabel=album||title;
-      var url=savedCover(), asset=assetFor(url);
+      var automatic=checkedUrl(data.coverUrl);
+      var url=automatic||savedCover(), asset=assetFor(url);
       var stateLine=artist && album ? artist+" · "+album : artist||album;
       var next = JSON.stringify([title,stateLine,asset,album]);
       if (republish || key !== next) {
@@ -68,7 +69,11 @@
         republish = false;
       }
       status = "Publishing: " + title + (stateLine ? " · " + stateLine : "") + (album?"":"\nNo album tag received from the player.") +
-        (asset?"\nCover sent to Discord.":url?"\nTrying the saved cover URL.":"\nNo cover URL saved.");
+        (asset?"\nCover sent to Discord.":url?"\nWaiting for Discord to resolve the cover.":
+          data.coverStatus==="uploading"?"\nUploading cover to your relay.":
+          data.coverStatus==="no_cover"?"\nThe player supplied no cover.":
+          data.coverStatus==="unreachable"?"\nRelay upload failed. Check the address and upload key.":
+          "\nSet up automatic album art in NotiVault if you want covers.");
     } else {
       coverKey="";coverLabel="";lastUrl="";coverAsset="";coverRetry=0;
       clear();
