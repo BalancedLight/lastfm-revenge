@@ -1,0 +1,10 @@
+{
+  "name": "Android Media Probe",
+  "description": "Read one fabricated track locally and briefly test Discord presence.",
+  "authors": [],
+  "main": "index.js",
+  "hash": "6b6b3e9522ce4d0994c4c8f9f6d4da8cab251cbe7083023c6edb11a50ccbde8c",
+  "vendetta": {
+    "icon": "ic_stage_music"
+  }
+}
