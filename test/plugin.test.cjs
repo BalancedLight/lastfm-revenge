@@ -97,3 +97,9 @@ test('Vencord-style chartlist works without the profile section wrapper or relat
   assert.equal(requests.length,1);
   assert.equal(x.events[0].activity.name,'Live & Loud');assert.equal(x.events[0].activity.state,'The Artist');
 });
+test('unrecognized response reports safe diagnostics, never the HTML or URL',async()=>{
+  const x=await setup({storage:{username:'listener'},fetcher:async()=>({ok:true,status:200,url:'https://www.last.fm/other?secret=dont-show',text:async()=>'<html><title>Unrecognized | Example</title>private-body</html>'})});
+  const view=JSON.stringify(x.plugin.settings());
+  assert.match(view,/Profile: HTTP 200, other path, 62 chars, no track markers/);
+  assert.doesNotMatch(view,/private-body|dont-show|Unrecognized/);
+});

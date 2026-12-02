@@ -13,6 +13,7 @@
 
   let active = false, revision = 0, scheduled, request, requestDeadline, connection;
   let published = null, lastKey = "", failures = 0;
+  let pageTrace = [];
   let status = "Enter a Last.fm username to get started.";
   const clean = value => typeof value === "string" ? Array.from(value.trim()).slice(0, 128).join("") : "";
   const lookupStore = name => { try { return metro.findByStoreName(name); } catch { return undefined; } };
@@ -68,13 +69,23 @@
     }).replace(/\s+/g," "));
   }
 
-  async function readPublicPage(url, signal) {
+  async function readPublicPage(url, signal, report) {
     const res = await fetch(url, {signal,credentials:"omit",cache:"no-store"});
+    const label = url.endsWith("/library") ? "Library" : "Profile";
+    const route = !res.url ? "path unavailable" : res.url.split(/[?#]/,1)[0] === url ? "expected path" : "other path";
+    const meta = label + ": HTTP " + (Number(res.status) || "unknown") + ", " + route;
+    if (!res.ok) report(meta);
     if (res.status === 404) throw new Error("Check the Last.fm username.");
     if (res.status === 429) throw new Error("Last.fm is rate limiting requests.");
     if (res.status >= 500 && res.status <= 600) throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
     if (!res.ok) throw new Error("Last.fm public profile request failed (HTTP " + Number(res.status) + ").");
     const html = await res.text();
+    const flags = [];
+    if (/\brecent-tracks-section\b/i.test(html)) flags.push("recent section");
+    if (/\btracklist-section\b/i.test(html)) flags.push("library section");
+    if (/\bchartlist\b/i.test(html)) flags.push("track table");
+    if (/\bchartlist-row--now-scrobbling\b/i.test(html)) flags.push("live row");
+    report(meta + ", " + html.length + " chars, " + (flags.join("/") || "no track markers"));
     if (/<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html)) {
       throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
     }
@@ -86,9 +97,9 @@
     return {html,title};
   }
 
-  async function fetchPublicTrack(cfg, signal) {
+  async function fetchPublicTrack(cfg, signal, report) {
     const url = "https://www.last.fm/user/" + encodeURIComponent(cfg.username);
-    const profile = await readPublicPage(url, signal);
+    const profile = await readPublicPage(url, signal, report);
     let section = /<section\b[^>]*\bid\s*=\s*["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(profile.html)?.[1];
     if (section == null && /\|\s*Last\.fm$/i.test(profile.title)) {
       // Desktop Vencord looks for the first chartlist, not an outer section ID.
@@ -101,7 +112,7 @@
       }
     }
     if (section == null && /\|\s*Last\.fm$/i.test(profile.title)) {
-      const library = await readPublicPage(url + "/library", signal);
+      const library = await readPublicPage(url + "/library", signal, report);
       section = /<section\b[^>]*\bclass\s*=\s*["'][^"']*\btracklist-section\b[^"']*["'][^>]*>([\s\S]*?)<\/section>/i.exec(library.html)?.[1];
     }
     if (section == null) throw new Error("Last.fm returned a page without readable Recent Tracks. Open your profile in a private tab while playing a track to compare.");
@@ -126,13 +137,13 @@
     return null;
   }
 
-  async function fetchTrack(cfg, signal) {
-    if (!cfg.apiKey) return fetchPublicTrack(cfg,signal);
+  async function fetchTrack(cfg, signal, report) {
+    if (!cfg.apiKey) return fetchPublicTrack(cfg,signal,report);
     const query = new URLSearchParams({method:"user.getrecenttracks",user:cfg.username,api_key:cfg.apiKey,format:"json",limit:"1"});
     const res = await fetch("https://ws.audioscrobbler.com/2.0/?" + query.toString(), {signal,credentials:"omit"});
     let json;
     try { json = await res.json(); } catch { /* HTTP errors may not be JSON. */ }
-    if (json?.error === 33 || json?.error === 10 || res.status === 403) return fetchPublicTrack(cfg,signal);
+    if (json?.error === 33 || json?.error === 10 || res.status === 403) return fetchPublicTrack(cfg,signal,report);
     if (!res.ok) throw new Error("Last.fm request failed (HTTP " + Number(res.status) + ").");
     if (json?.error) {
       const hints = {6:"Check the Last.fm username.",29:"Last.fm is rate limiting requests."};
@@ -150,6 +161,7 @@
   async function poll(run, cfg) {
     if (!active || revision !== run) return;
     let deadline, local;
+    const trace = [];
     try {
       if (cfg.preferSpotify && spotifyPlaying()) {
         clear();
@@ -165,7 +177,7 @@
           local?.abort();
         }, 10000);
       });
-      const track = await Promise.race([fetchTrack(cfg, local?.signal),timeout]);
+      const track = await Promise.race([fetchTrack(cfg, local?.signal, line => { if (active && revision === run) trace.push(line); }),timeout]);
       if (!active || revision !== run) return;
       if (!track || (cfg.preferSpotify && spotifyPlaying())) {
         clear();
@@ -198,6 +210,7 @@
       if (active && revision === run) {
         request = undefined;
         requestDeadline = undefined;
+        pageTrace = trace;
         scheduled = setTimeout(() => { scheduled = undefined; void poll(run,cfg); },
           Math.min(300000,cfg.interval * 2 ** Math.max(0,Math.min(4,failures-1))));
       }
@@ -242,15 +255,15 @@
       setFeedback(status);
     };
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
-      label("Last.fm for Revenge 0.1.4",{fontSize:21,fontWeight:"bold"}),
+      label("Last.fm for Revenge 0.1.5",{fontSize:21,fontWeight:"bold"}),
       input("Last.fm username",username,setUsername),
       input("Pro API key (optional; leave blank for public profile)",key,setKey,{secureTextEntry:true}),
       input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),
       button("Show time since detected: "+(elapsed?"On":"Off"),()=>setElapsed(!elapsed)),
       button("Prefer Spotify status: "+(spotify?"On":"Off"),()=>setSpotify(!spotify)),
       button("Save & refresh",save),
-      button("Check latest result",()=>setFeedback(status)),
-      label(feedback || status),
+      button("Check latest result",()=>setFeedback([status, ...pageTrace].join("\n"))),
+      label(feedback || [status, ...pageTrace].join("\n")),
       label("Your current track can appear to other Discord users according to your activity privacy settings."));
   }
 
