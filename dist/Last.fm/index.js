@@ -91,6 +91,16 @@
     const profile = await readPublicPage(url, signal);
     let section = /<section\b[^>]*\bid\s*=\s*["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(profile.html)?.[1];
     if (section == null && /\|\s*Last\.fm$/i.test(profile.title)) {
+      // Desktop Vencord looks for the first chartlist, not an outer section ID.
+      // Still require a live row, never a timestamped scrobble from another chart.
+      for (const [,attrs,body] of profile.html.matchAll(/<table\b([^>]*)>([\s\S]*?)<\/table>/gi)) {
+        const tokens = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(attrs)?.[2]?.split(/\s+/) ?? [];
+        if (!tokens.includes("chartlist")) continue;
+        if (/\bchartlist-row--now-scrobbling\b/.test(body)) section = body;
+        break;
+      }
+    }
+    if (section == null && /\|\s*Last\.fm$/i.test(profile.title)) {
       const library = await readPublicPage(url + "/library", signal);
       section = /<section\b[^>]*\bclass\s*=\s*["'][^"']*\btracklist-section\b[^"']*["'][^>]*>([\s\S]*?)<\/section>/i.exec(library.html)?.[1];
     }
@@ -103,8 +113,9 @@
         for (const [,cellAttrs,contents] of body.matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/gi)) {
           const tokens = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(cellAttrs)?.[2]?.split(/\s+/) ?? [];
           if (!tokens.includes(flag)) continue;
-          const link = /<a\b[^>]*\bhref=["']\/music\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(contents);
-          return link ? fromHtml(link[1]) : "";
+          const link = /<a\b([^>]*\bhref\s*=\s*["'](?:https:\/\/www\.last\.fm)?\/music\/[^"']*["'][^>]*)>([\s\S]*?)<\/a>/i.exec(contents);
+          const title = link && /(?:^|\s)title\s*=\s*(["'])([\s\S]*?)\1/i.exec(link[1])?.[2];
+          return link ? fromHtml(title || link[2]) : "";
         }
         return "";
       };
@@ -231,7 +242,7 @@
       setFeedback(status);
     };
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
-      label("Last.fm for Revenge",{fontSize:21,fontWeight:"bold"}),
+      label("Last.fm for Revenge 0.1.4",{fontSize:21,fontWeight:"bold"}),
       input("Last.fm username",username,setUsername),
       input("Pro API key (optional; leave blank for public profile)",key,setKey,{secureTextEntry:true}),
       input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),

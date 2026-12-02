@@ -90,3 +90,10 @@ test('an unrecognized profile page tries the public library without using old sc
   assert.equal(requests.length,2); assert.equal(x.events[0].activity.name,'You & I ♥');
   playing=false;await x.poll();assert.equal(x.events.at(-1).activity,null);
 });
+test('Vencord-style chartlist works without the profile section wrapper or relative links',async()=>{
+  const html='<html><title>Listener | Last.fm</title><table class="chartlist"><tr class="chartlist-row--now-scrobbling"><td class="chartlist-name"><a href="https://www.last.fm/music/a/_/b" title="Live &amp; Loud">Short</a></td><td class="chartlist-artist"><a title="The Artist" href="/music/a">Artist</a></td></tr></table></html>';
+  const requests=[];
+  const x=await setup({storage:{username:'listener'},fetcher:async(url)=>{requests.push(url);return {ok:true,text:async()=>html};}});
+  assert.equal(requests.length,1);
+  assert.equal(x.events[0].activity.name,'Live & Loud');assert.equal(x.events[0].activity.state,'The Artist');
+});
