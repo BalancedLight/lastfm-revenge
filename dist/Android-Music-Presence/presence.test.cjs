@@ -44,14 +44,11 @@ test("album is shown on the activity without cover or an external request",()=>{
  const h=harness();h.plugin.onLoad();h.reply({status:"playing",title:"Song",artist:"Artist",album:"Album"});
  a.equal(h.events[0].activity.state,"Artist · Album");a.equal(h.events[0].activity.assets,undefined);a.equal(h.assets.length,0);
 });
-test("saved cover is resolved once, and a late result cannot overwrite an inactive track",async()=>{
- const h=harness();h.storage.covers={[JSON.stringify(["Artist","Album"])]: "https://i.example.org/cover.png"};
- h.plugin.onLoad();const track={status:"playing",title:"Song",artist:"Artist",album:"Album"};h.reply(track);
- a.equal(h.assets.length,1);h.assets[0](["mp:external/test"]);await new Promise(setImmediate);
- h.tick();h.reply(track);a.equal(h.events.at(-1).activity.assets.large_image,"mp:external/test");a.equal(h.events.at(-1).activity.assets.large_text,"Album");
- h.storage.covers={[JSON.stringify(["Artist","Second"])]: "https://i.example.org/next.png"};
- h.tick();h.reply({...track,album:"Second"});a.equal(h.assets.length,2);h.tick();h.reply({status:"idle"});
- h.assets[1](["mp:external/late"]);await new Promise(setImmediate);a.equal(h.events.at(-1).activity,null);
+test("a late cover result cannot overwrite an inactive track",async()=>{
+ const h=harness();h.plugin.onLoad();
+ h.reply({status:"playing",title:"Song",artist:"Artist",album:"Album",coverUrl:"https://i.example.org/cover.jpg"});
+ a.equal(h.assets.length,1);h.tick();h.reply({status:"idle"});
+ h.assets[0](["mp:external/late"]);await new Promise(setImmediate);a.equal(h.events.at(-1).activity,null);
 });
 test("automatic cover needs no saved URL and publishes after Discord resolves it",async()=>{
  const h=harness();h.plugin.onLoad();const track={status:"playing",title:"Real track",artist:"Artist",album:"Album"};

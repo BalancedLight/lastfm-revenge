@@ -1,9 +1,9 @@
 {
   "name": "Android Music Presence",
-  "description": "0.1.2. Play a song to show track, album and automatic cover art from your NotiVault relay.",
+  "description": "0.1.3. Show track, album and automatic cover art from NotiVault.",
   "authors": [],
   "main": "index.js",
-  "hash": "85cc9b0000158f3bc3c5026a8c58785646636b4a63a30f644b0341298e5a24a0",
+  "hash": "92e60d26db3935249709c6ae645bbe1328ebe9031e3fe979835b1bbee6951fcf",
   "vendetta": {
     "icon": "ic_stage_music"
   }

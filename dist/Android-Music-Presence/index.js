@@ -6,17 +6,12 @@
   var active = false, timer, cancelRead, key = "", status = "Waiting for NotiVault.";
   var connection, republish = false;
   var APP_ID="1054951789318909972";
-  var storage=vendetta.plugin && vendetta.plugin.storage;
-  var coverKey="", coverLabel="", lastUrl="", coverAsset="", coverRetry=0;
+  var lastUrl="", coverAsset="", coverRetry=0;
   function checkedUrl(value) {
     var url=typeof value==="string"?value.trim():"";
     if(url.length>2048||!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}\/[^\s?#]+$/i.test(url))return "";
     if(/\.(?:localhost|local|internal|test|example|invalid)\//i.test(url))return "";
     return url;
-  }
-  function savedCover() {
-    var covers=storage && storage.covers;
-    return coverKey && covers ? checkedUrl(covers[coverKey]) : "";
   }
   function assetFor(url) {
     if(lastUrl!==url){lastUrl=url;coverAsset="";coverRetry=0;}
@@ -32,21 +27,6 @@
     } catch(e) {}
     return coverAsset;
   }
-  function setCover(current,value) {
-    if(!storage || !current || current!==coverKey)return "Play the album again before saving a cover.";
-    var url=checkedUrl(value);
-    if(!url)return "Enter a public HTTPS image link without a query string.";
-    var map=Object.assign({},storage.covers || {});
-    if(Object.keys(map).length>=200 && !map[current])return "Remove a saved cover first (200 limit).";
-    map[current]=url;storage.covers=map;
-    return "Saved. Discord will try the image on the next check.";
-  }
-  function removeCover(current) {
-    if(!storage || !current || current!==coverKey)return "Play the album again before removing its cover.";
-    var map=Object.assign({},storage.covers || {});
-    delete map[current];storage.covers=map;
-    return "Removed the cover for this album or track.";
-  }
   function dispatch(activity) {
     common.FluxDispatcher.dispatch({type:"LOCAL_ACTIVITY_UPDATE", pid:2314, socketId:"BalancedLight.AndroidMusic", activity:activity});
   }
@@ -55,10 +35,7 @@
   function receive(data) {
     var title = tidy(data && data.title), artist = tidy(data && data.artist), album=tidy(data && data.album);
     if (data && data.status === "playing" && title) {
-      coverKey=album?JSON.stringify([artist,album]):JSON.stringify([artist,"",title]);
-      coverLabel=album||title;
-      var automatic=checkedUrl(data.coverUrl);
-      var url=automatic||savedCover(), asset=assetFor(url);
+      var url=checkedUrl(data.coverUrl), asset=assetFor(url);
       var stateLine=artist && album ? artist+" · "+album : artist||album;
       var next = JSON.stringify([title,stateLine,asset,album]);
       if (republish || key !== next) {
@@ -72,10 +49,13 @@
         (asset?"\nCover sent to Discord.":url?"\nWaiting for Discord to resolve the cover.":
           data.coverStatus==="uploading"?"\nUploading cover to your relay.":
           data.coverStatus==="no_cover"?"\nThe player supplied no cover.":
-          data.coverStatus==="unreachable"?"\nRelay upload failed. Check the address and upload key.":
+          data.coverStatus==="bad_key"?"\nThe relay rejected its upload key.":
+          data.coverStatus==="bad_image"?"\nThe relay rejected this cover image.":
+          data.coverStatus==="unreachable"?"\nCould not reach the cover relay. It will retry.":
+          /^relay_http_/.test(data.coverStatus||"")?"\nCover relay returned HTTP "+data.coverStatus.slice(11)+".":
           "\nSet up automatic album art in NotiVault if you want covers.");
     } else {
-      coverKey="";coverLabel="";lastUrl="";coverAsset="";coverRetry=0;
+      lastUrl="";coverAsset="";coverRetry=0;
       clear();
       var state = data && data.status;
       if (state === "idle") status = "Waiting for playback in your selected app.";
@@ -147,24 +127,8 @@
     },[]);
     var dark = typeof RN.useColorScheme === "function" && RN.useColorScheme() === "dark";
     var fg=dark?"#f2f3f5":"#17191c";
-    var form=React.useState({key:"",value:"",message:""});
-    var open=function () { form[1]({key:coverKey,value:savedCover(),message:""}); };
-    var button=function(label,fn) {
-      return h(RN.Pressable,{onPress:fn,accessibilityRole:"button",style:{backgroundColor:"#4752c4",padding:12,marginTop:10,borderRadius:6}},
-        h(RN.Text,{style:{color:"#fff"}},label));
-    };
-    var draft=form[0];
-    return h(RN.ScrollView,{keyboardShouldPersistTaps:"handled",contentContainerStyle:{padding:16}},
-      h(RN.Text,{selectable:true,style:{color:fg}},ui[0]),
-      coverKey && storage ? button("Set cover for "+coverLabel,open) : null,
-      draft.key ? h(RN.View,null,
-        h(RN.Text,{style:{color:fg,marginTop:12}},"Paste a public HTTPS image URL you want Discord to display. Local cover files are not uploaded."),
-        h(RN.TextInput,{value:draft.value,placeholder:"https://example.com/cover.png",placeholderTextColor:dark?"#a8aab2":"#505465",
-          autoCapitalize:"none",autoCorrect:false,keyboardType:"url",maxLength:2048,style:{color:fg,borderColor:fg,borderWidth:1,padding:10,marginTop:8},
-          onChangeText:function(value){form[1]({key:draft.key,value:value,message:""});}}),
-        button("Save cover URL",function(){form[1]({key:draft.key,value:draft.value,message:setCover(draft.key,draft.value)});}),
-        button("Remove saved cover",function(){form[1]({key:draft.key,value:"",message:removeCover(draft.key)});}),
-        h(RN.Text,{style:{color:fg,marginTop:8}},draft.message)) : null);
+    return h(RN.ScrollView,{contentContainerStyle:{padding:16}},
+      h(RN.Text,{selectable:true,style:{color:fg}},ui[0]));
 
   }
   return {settings:settings,onLoad:function () {
@@ -176,7 +140,7 @@
     poll();
   },onUnload:function () {
     active = false;
-    lastUrl="";coverAsset="";coverKey="";coverRetry=0;
+    lastUrl="";coverAsset="";coverRetry=0;
     clearTimeout(timer);
     if (cancelRead) cancelRead();
     try { common.FluxDispatcher.unsubscribe("CONNECTION_OPEN",connection); } catch (e) {}
