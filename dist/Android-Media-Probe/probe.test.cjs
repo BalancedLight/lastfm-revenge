@@ -30,3 +30,10 @@ test("only publishes matching local data, then clears after 30 seconds",()=>{con
 for(const mode of ["scheme","error","wrong"])test(mode+" does not publish",()=>{const h=harness(mode);h.run();a.equal(h.dispatched.length,0);a.match(h.message,/Nothing was posted/);});
 test("timeout cancels the read",()=>{const h=harness("delay");h.run();const [timer]=h.timers.values();a.equal(timer.delay,5000);timer.fn();a.match(h.message,/timed out/);a.equal(h.latest.aborted,true);a.equal(h.dispatched.length,0);});
 test("unload clears published status and manual clear cancels pending reads",()=>{const h=harness();h.run();h.unload();a.equal(h.dispatched[1].activity,null);const idle=harness("delay");idle.run();idle.clear();a.equal(idle.latest.aborted,true);a.equal(idle.timers.size,0);a.equal(idle.dispatched.length,0);});
+test("probe is a grouped expression in conservative syntax accepted by the loader wrapper",()=>{
+  const Module=require("node:module"), m=new Module("acorn");
+  m._compile(process.binding("natives")["internal/deps/acorn/acorn/dist/acorn"],"acorn.js");
+  a.match(src,/^\(\(function/);
+  m.exports.parse(src,{ecmaVersion:5});
+  new vm.Script("vendetta=>{return "+src+"}\n//# sourceURL=https://example.invalid/Android-Media-Probe/");
+});
