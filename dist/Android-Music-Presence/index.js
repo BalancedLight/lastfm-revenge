@@ -36,16 +36,18 @@
     var title = tidy(data && data.title), artist = tidy(data && data.artist), album=tidy(data && data.album);
     if (data && data.status === "playing" && title) {
       var url=checkedUrl(data.coverUrl), asset=assetFor(url);
-      var stateLine=artist && album ? artist+" · "+album : artist||album;
-      var next = JSON.stringify([title,stateLine,asset,album]);
+      var byLine=artist?"by "+artist:"", onLine=album?"on "+album:"";
+      var next = JSON.stringify([title,byLine,onLine,asset]);
       if (republish || key !== next) {
-        var activity={name:title,details:title,state:stateLine.slice(0,128),type:2,status_display_type:1,application_id:APP_ID,flags:0};
-        if(asset)activity.assets={large_image:asset,large_text:(album||title).slice(0,128)};
+        var activity={name:title,type:2,status_display_type:0,application_id:APP_ID,flags:0};
+        if(byLine)activity.details=byLine.slice(0,128);
+        if(onLine)activity.state=onLine.slice(0,128);
+        if(asset)activity.assets={large_image:asset,large_text:"Album artwork"};
         dispatch(activity);
         key = next;
         republish = false;
       }
-      status = "Publishing: " + title + (stateLine ? " · " + stateLine : "") + (album?"":"\nNo album tag received from the player.") +
+      status = "Publishing: " + title + (byLine ? "\n"+byLine : "") + (onLine ? "\n"+onLine : "") + (album?"":"\nNo album tag received from the player.") +
         (asset?"\nCover sent to Discord.":url?"\nWaiting for Discord to resolve the cover.":
           data.coverStatus==="uploading"?"\nUploading cover to your relay.":
           data.coverStatus==="no_cover"?"\nThe player supplied no cover.":

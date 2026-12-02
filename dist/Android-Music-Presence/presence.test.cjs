@@ -20,8 +20,8 @@ function harness() {
 }
 test("status 0 with valid JSON works, track replaces and paused clears",()=>{
  const h=harness();h.plugin.onLoad();h.reply({status:"playing",title:"Song A",artist:"Artist A"});
- a.equal(h.events[0].activity.details,"Song A");h.tick();h.reply({status:"playing",title:"Song B",artist:"Artist A"});
- a.equal(h.events[1].activity.details,"Song B");h.tick();h.reply({status:"idle"});a.equal(h.events[2].activity,null);
+ a.equal(h.events[0].activity.name,"Song A");h.tick();h.reply({status:"playing",title:"Song B",artist:"Artist A"});
+ a.equal(h.events[1].activity.name,"Song B");h.tick();h.reply({status:"idle"});a.equal(h.events[2].activity,null);
 });
 test("same track no repeat, permission removal clears",()=>{
  const h=harness();h.plugin.onLoad();const t={status:"playing",title:"A",artist:"B"};h.reply(t);h.tick();h.reply(t);
@@ -42,7 +42,7 @@ test("reconnect followed by idle still clears the last published activity",()=>{
 });
 test("album is shown on the activity without cover or an external request",()=>{
  const h=harness();h.plugin.onLoad();h.reply({status:"playing",title:"Song",artist:"Artist",album:"Album"});
- a.equal(h.events[0].activity.state,"Artist · Album");a.equal(h.events[0].activity.assets,undefined);a.equal(h.assets.length,0);
+ a.equal(h.events[0].activity.name,"Song");a.equal(h.events[0].activity.status_display_type,0);a.equal(h.events[0].activity.details,"by Artist");a.equal(h.events[0].activity.state,"on Album");a.equal(h.events[0].activity.assets,undefined);a.equal(h.assets.length,0);
 });
 test("a late cover result cannot overwrite an inactive track",async()=>{
  const h=harness();h.plugin.onLoad();
@@ -55,6 +55,6 @@ test("automatic cover needs no saved URL and publishes after Discord resolves it
  h.reply({...track,coverStatus:"uploading"});a.equal(h.assets.length,0);
  const ready={...track,coverStatus:"ready",coverUrl:"https://relay.example.org/covers/"+"a".repeat(64)+".jpg"};
  h.tick();h.reply(ready);a.equal(h.assets.length,1);h.assets[0](["mp:external/automatic"]);await new Promise(setImmediate);
- h.tick();h.reply(ready);a.equal(h.events.at(-1).activity.assets.large_image,"mp:external/automatic");
+ h.tick();h.reply(ready);a.equal(h.events.at(-1).activity.assets.large_image,"mp:external/automatic");a.equal(h.events.at(-1).activity.assets.large_text,"Album artwork");
  h.tick();h.reply({...track,title:"Next",coverStatus:"no_cover"});a.equal(h.events.at(-1).activity.assets,undefined);
 });
