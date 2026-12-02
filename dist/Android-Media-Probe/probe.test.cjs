@@ -6,8 +6,8 @@ function harness(mode="pass"){
   let message="", id=0, latest, revoked=0;
   const react={createElement:(type,props,...children)=>({type,props,children}),useState:()=>[message,v=>message=v],useEffect:()=>{}};
   const rn={Text:"Text",Pressable:"Pressable",ScrollView:"ScrollView"};
-  class Blob {constructor(chunks){this.value=chunks.join("");} close(){}}
-  const URL={createObjectURL(b){const url=(mode==="scheme"?"blob:":"content://probe/")+"fixture";blobs.set(url,b);return url;},revokeObjectURL(u){blobs.delete(u);revoked++;}};
+  class Blob {constructor(chunks){if(mode==="blob-missing")throw new Error("Blob disabled");this.value=chunks.join("");} close(){}}
+  const URL={createObjectURL(b){if(mode==="url-missing")throw new Error("URL disabled");const url=(mode==="scheme"?"blob:":"content://probe/")+"fixture";blobs.set(url,b);return url;},revokeObjectURL(u){blobs.delete(u);revoked++;}};
   class XMLHttpRequest{
     open(method,url){a.equal(method,"GET");this.url=url;latest=this;}
     send(){
@@ -23,7 +23,7 @@ function harness(mode="pass"){
   class FileReader{readAsText(b){this.result=b.value;this.onload();}}
   const env={Blob,URL,XMLHttpRequest,FileReader,setTimeout:(fn,delay)=>{timers.set(++id,{fn,delay});return id;},clearTimeout:n=>timers.delete(n)};
   const plugin=vm.runInNewContext("vendetta=>{return "+src+"}",env)({metro:{common:{React:react,ReactNative:rn,FluxDispatcher:{dispatch:v=>dispatched.push(v)}},findByProps(){}}});
-  return {dispatched,timers, run:()=>plugin.settings().children[0].props.onPress(),clear:()=>plugin.settings().children[1].props.onPress(),unload:()=>plugin.onUnload(),get message(){return message;},get latest(){return latest;},get revoked(){return revoked;}};
+  return {dispatched,timers, run:()=>plugin.settings().children[0].props.onPress(),clear:()=>plugin.settings().children[1].props.onPress(),presence:()=>plugin.settings().children[2].props.onPress(),unload:()=>plugin.onUnload(),get message(){return message;},get latest(){return latest;},get revoked(){return revoked;}};
 }
 test("manifest matches and no mobile-incompatible async arrows",()=>{a.equal(manifest.hash,crypto.createHash("sha256").update(src).digest("hex"));a.doesNotMatch(src,/\basync\s*\([^)]*\)\s*=>/);});
 test("only publishes matching local data, then clears after 30 seconds",()=>{const h=harness();a.equal(h.dispatched.length,0);h.run();a.match(h.message,/PASS/);a.equal(h.revoked,1);a.equal(h.dispatched[0].activity.name,"Android Media Test");const [timer]=h.timers.values();a.equal(timer.delay,30000);timer.fn();a.equal(h.dispatched[1].activity,null);a.equal(h.dispatched[0].socketId,h.dispatched[1].socketId);});
@@ -36,4 +36,12 @@ test("probe is a grouped expression in conservative syntax accepted by the loade
   a.match(src,/^\(\(function/);
   m.exports.parse(src,{ecmaVersion:5});
   new vm.Script("vendetta=>{return "+src+"}\n//# sourceURL=https://example.invalid/Android-Media-Probe/");
+});
+
+for (const [mode,stage] of [["blob-missing","Create test data"],["url-missing","Create local Android URL"]]) test(mode+" reports the failing step without publishing",()=>{
+  const h=harness(mode);h.run();a.match(h.message,new RegExp(stage));a.equal(h.dispatched.length,0);
+});
+test("manual presence test works even if Android content support is unavailable",()=>{
+  const h=harness("blob-missing");h.presence();a.match(h.message,/30 seconds/);a.equal(h.dispatched[0].activity.name,"Android Media Test");
+  const [timer]=h.timers.values();a.equal(timer.delay,30000);timer.fn();a.equal(h.dispatched[1].activity,null);
 });

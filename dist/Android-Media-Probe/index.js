@@ -12,6 +12,13 @@
   function dispatch(activity) {
     flux.dispatch({type: "LOCAL_ACTIVITY_UPDATE", pid: pid, socketId: socketId, activity: activity});
   }
+  function publishTest() {
+    try { vendetta.metro.findByProps("SET_ACTIVITY"); } catch (error) {}
+    dispatch({name: title, details: title, state: artist, type: 2, status_display_type: 1,
+      application_id: "1054951789318909972", flags: 0});
+    published = true;
+    clearTimer = setTimeout(function () { try { clear(); } catch (error) {} }, 30000);
+  }
   function clear() {
     if (clearTimer !== undefined) clearTimeout(clearTimer);
     clearTimer = undefined;
@@ -49,13 +56,16 @@
       if (message) report(message);
     }
     cancelRead = function () { finish(); };
+    var stage = "Create test data";
     try {
       original = new Blob([payload], {type: "application/json"});
+      stage = "Create local Android URL";
       url = URL.createObjectURL(original);
       if (typeof url !== "string" || url.indexOf("content://") !== 0) {
         finish("No Android content:// URL from this build. Nothing was posted.");
         return;
       }
+      stage = "Open Android content read";
       xhr = new XMLHttpRequest();
       xhr.open("GET", url, true);
       xhr.responseType = "blob";
@@ -71,11 +81,7 @@
             if (done) return;
             if (reader.result !== payload) { finish("Test data did not match. Nothing was posted."); return; }
             try {
-              try { vendetta.metro.findByProps("SET_ACTIVITY"); } catch (error) {}
-              dispatch({name: title, details: title, state: artist, type: 2, status_display_type: 1,
-                application_id: "1054951789318909972", flags: 0});
-              published = true;
-              clearTimer = setTimeout(function () { try { clear(); } catch (error) {} }, 30000);
+              publishTest();
               finish("PASS: local Android content read. Fake track sent to Discord for 30 seconds.");
             } catch (error) { finish("PASS: local Android content read. Discord activity dispatch failed."); }
           };
@@ -83,11 +89,12 @@
         } catch (error) { finish("Android returned data but could not decode it. Nothing was posted."); }
       };
       timeout = setTimeout(function () { finish("Android content:// read timed out. Nothing was posted."); }, 5000);
+      stage = "Send Android content read";
       xhr.send();
-    } catch (error) { finish("This build could not start the Android content test. Nothing was posted."); }
+    } catch (error) { finish(stage + " failed. Nothing was posted."); }
   }
   function Settings() {
-    var feedbackState = React.useState("Ready (0.1.1).");
+    var feedbackState = React.useState("Ready (0.1.2).");
     var feedback = feedbackState[0], setFeedback = feedbackState[1];
     React.useEffect(function () { return stopRead; }, []);
     var button = function (label, action) { return h(RN.Pressable, {onPress: action, accessibilityRole: "button",
@@ -103,6 +110,14 @@
         stopRead();
         try { clear(); setFeedback("Test stopped. Test activity cleared."); }
         catch (error) { setFeedback("Discord rejected the clear request."); }
+      }),
+      button("Test Discord status only", function () {
+        stopRead();
+        try {
+          clear();
+          publishTest();
+          setFeedback("Sent Android Media Test to Discord for 30 seconds. Check your profile.");
+        } catch (error) { setFeedback("Discord rejected the test status."); }
       }),
       h(RN.Text, {selectable: true, style: {color: fg}}, feedback));
   }
