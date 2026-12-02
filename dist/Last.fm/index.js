@@ -9,8 +9,6 @@
   const storage = plugin.storage;
   const APP_ID = "1054951789318909972";
   const SOCKET = "Last.fm.Revenge.Personal";
-  // Public app key already shipped in upstream. An optional personal key can replace it.
-  const DEFAULT_KEY = "014ffe8a614370f000d85d95ec30e1be";
   const h = React.createElement;
 
   let active = false, revision = 0, scheduled, request, requestDeadline, connection;
@@ -20,7 +18,7 @@
   const lookupStore = name => { try { return metro.findByStoreName(name); } catch { return undefined; } };
   const config = () => ({
     username: clean(storage.username),
-    apiKey: clean(storage.apiKey) || DEFAULT_KEY,
+    apiKey: clean(storage.apiKey),
     interval: Math.max(15, Math.min(120, Math.round(Number(storage.interval) || 20))) * 1000,
     showTimestamp: storage.showTimestamp === true,
     preferSpotify: storage.preferSpotify !== false,
@@ -61,13 +59,53 @@
     } catch { return false; }
   }
 
+  function fromHtml(value) {
+    const named = {amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:" ",ndash:"–",mdash:"—",hellip:"…",rsquo:"’",lsquo:"‘",rdquo:"”",ldquo:"“"};
+    return clean(value.replace(/<[^>]*>/g,"").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, key) => {
+      if (key[0] !== "#") return Object.prototype.hasOwnProperty.call(named,key) ? named[key] : all;
+      const n = key[1]?.toLowerCase() === "x" ? parseInt(key.slice(2),16) : Number(key.slice(1));
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : all;
+    }).replace(/\s+/g," "));
+  }
+
+  async function fetchPublicTrack(cfg, signal) {
+    const url = "https://www.last.fm/user/" + encodeURIComponent(cfg.username);
+    const res = await fetch(url, {signal,credentials:"omit",cache:"no-store"});
+    if (res.status === 404) throw new Error("Check the Last.fm username.");
+    if (!res.ok) throw new Error("Last.fm public profile request failed (HTTP " + Number(res.status) + ").");
+    const html = await res.text();
+    const section = /<section\b[^>]*\bid=["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(html)?.[1];
+    if (!section) throw new Error("Last.fm public Recent Tracks is unavailable. Check your profile visibility.");
+    const rows = section.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi);
+    for (const [,attrs,body] of rows) {
+      const classes = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(attrs)?.[2]?.split(/\s+/) ?? [];
+      if (!classes.includes("chartlist-row--now-scrobbling")) continue;
+      const cell = (flag) => {
+        for (const [,cellAttrs,contents] of body.matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/gi)) {
+          const tokens = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(cellAttrs)?.[2]?.split(/\s+/) ?? [];
+          if (!tokens.includes(flag)) continue;
+          const link = /<a\b[^>]*\bhref=["']\/music\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(contents);
+          return link ? fromHtml(link[1]) : "";
+        }
+        return "";
+      };
+      const name = cell("chartlist-name");
+      if (!name) throw new Error("Last.fm returned a live row without a readable title.");
+      return {name,artist:cell("chartlist-artist"),album:""};
+    }
+    return null;
+  }
+
   async function fetchTrack(cfg, signal) {
+    if (!cfg.apiKey) return fetchPublicTrack(cfg,signal);
     const query = new URLSearchParams({method:"user.getrecenttracks",user:cfg.username,api_key:cfg.apiKey,format:"json",limit:"1"});
-    const res = await fetch("https://ws.audioscrobbler.com/2.0/?" + query.toString(), {signal});
+    const res = await fetch("https://ws.audioscrobbler.com/2.0/?" + query.toString(), {signal,credentials:"omit"});
+    let json;
+    try { json = await res.json(); } catch { /* HTTP errors may not be JSON. */ }
+    if (json?.error === 33 || json?.error === 10 || res.status === 403) return fetchPublicTrack(cfg,signal);
     if (!res.ok) throw new Error("Last.fm request failed (HTTP " + Number(res.status) + ").");
-    const json = await res.json();
     if (json?.error) {
-      const hints = {6:"Check the Last.fm username.",10:"Last.fm rejected the API key. Try your own key in Settings.",29:"Last.fm is rate limiting requests."};
+      const hints = {6:"Check the Last.fm username.",29:"Last.fm is rate limiting requests."};
       throw new Error(hints[json.error] || "Last.fm returned an API error.");
     }
     const tracks = json?.recenttracks?.track;
@@ -123,7 +161,7 @@
       if (failures >= 2) { try { clear(); } catch {} }
       // Never log the request URL, credentials, or raw network errors.
       const message = String(error?.message ?? "");
-      status = /^(Last\.fm (request failed|returned|rejected|is rate|did not)|Check the Last\.fm username)/.test(message)
+      status = /^(Last\.fm (request failed|returned|rejected|is rate|did not|public)|Check the Last\.fm username)/.test(message)
         ? message : "Could not refresh presence. Retrying automatically.";
     } finally {
       if (deadline !== undefined) clearTimeout(deadline);
@@ -143,7 +181,7 @@
     if (!active) return;
     const cfg = config();
     if (!cfg.username) { status = "Enter a Last.fm username to get started."; return; }
-    if (!/^[a-f\d]{32}$/i.test(cfg.apiKey)) { status = "The Last.fm API key must be 32 hexadecimal characters."; return; }
+    if (cfg.apiKey && !/^[a-f\d]{32}$/i.test(cfg.apiKey)) { status = "The Last.fm API key must be 32 hexadecimal characters."; return; }
     if (connection) { status = "Waiting for Discord to connect."; return; }
     status = "Checking Last.fm…";
     void poll(revision, cfg);
@@ -176,7 +214,7 @@
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
       label("Last.fm for Revenge",{fontSize:21,fontWeight:"bold"}),
       input("Last.fm username",username,setUsername),
-      input("Personal Last.fm API key (optional)",key,setKey,{secureTextEntry:true}),
+      input("Pro API key (optional; leave blank for public profile)",key,setKey,{secureTextEntry:true}),
       input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),
       button("Show time since detected: "+(elapsed?"On":"Off"),()=>setElapsed(!elapsed)),
       button("Prefer Spotify status: "+(spotify?"On":"Off"),()=>setSpotify(!spotify)),

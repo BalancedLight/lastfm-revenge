@@ -55,3 +55,22 @@ test('a newer track wins without optional album data and uses epoch milliseconds
 test('missing setup does not send network requests; settings remains accessible',async()=>{
   let calls=0;const x=await setup({storage:{},fetcher:async()=>{calls++;return response(track())}});assert.equal(calls,0);assert.equal(x.plugin.settings().type,'ScrollView');
 });
+const publicPage = (marker = true) => '<section id="recent-tracks-section"><table class="chartlist"><tr class="chartlist-row '+(marker?'chartlist-row--now-scrobbling':'')+'"><td class="chartlist-name"><a href="/music/a/_/b">You &amp; I &#x2665;</a></td><td class="chartlist-artist"><a href="/music/a">An &lt;Artist&gt;</a></td></tr></table></section>';
+test('blank key uses only public profile and publishes only an explicit live row',async()=>{
+  let playing=true;
+  const x=await setup({storage:{username:'listener'},fetcher:async(url,opts)=>{
+    assert.equal(url,'https://www.last.fm/user/listener');assert.equal(opts.credentials,'omit');
+    return {ok:true,text:async()=>publicPage(playing)};
+  }});
+  assert.equal(x.events[0].activity.name,'You & I ♥');assert.equal(x.events[0].activity.state,'An <Artist>');
+  playing=false;await x.poll();assert.equal(x.events.at(-1).activity,null);
+});
+test('missing recent tracks does not turn unrelated live-looking markup into music',async()=>{
+  const x=await setup({storage:{username:'listener'},fetcher:async()=>({ok:true,text:async()=>publicPage().replace('recent-tracks-section','elsewhere')})});
+  assert.equal(x.events.length,0);
+});
+test('Pro-required API reply falls back to public profile',async()=>{
+  const calls=[];
+  const x=await setup({fetcher:async url=>{calls.push(url);return calls.length===1?{ok:false,status:403,json:async()=>({error:33})}:{ok:true,text:async()=>publicPage()}}});
+  assert.equal(calls.length,2);assert.equal(x.events[0].activity.name,'You & I ♥');
+});
