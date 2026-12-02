@@ -103,3 +103,16 @@ test('unrecognized response reports safe diagnostics, never the HTML or URL',asy
   assert.match(view,/Profile: HTTP 200, other path, 62 chars, no track markers/);
   assert.doesNotMatch(view,/private-body|dont-show|Unrecognized/);
 });
+test('public profile requests HTML and classifies short verification replies without retrying another route',async()=>{
+  const calls=[];
+  const x=await setup({storage:{username:'listener'},fetcher:async(url,options)=>{
+    calls.push([url,options]);
+    return {ok:true,status:200,url,headers:{get:name=>name==='content-type'?'text/html; charset=utf-8':null},
+      text:async()=>'<html><title>Verification required</title><div>Do not print this body</div></html>'};
+  }});
+  assert.equal(calls.length,1);
+  assert.match(calls[0][1].headers.Accept,/^text\/html/);
+  const view=JSON.stringify(x.plugin.settings());
+  assert.match(view,/text\/html, verification page/);
+  assert.doesNotMatch(view,/Do not print this body/);
+});

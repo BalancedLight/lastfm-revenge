@@ -70,7 +70,9 @@
   }
 
   async function readPublicPage(url, signal, report) {
-    const res = await fetch(url, {signal,credentials:"omit",cache:"no-store"});
+    const res = await fetch(url, {signal,credentials:"omit",cache:"no-store",headers:{Accept:"text/html, application/xhtml+xml;q=0.9","Cache-Control":"no-cache"}});
+    const mimeRaw = res.headers?.get?.("content-type")?.split(";")[0]?.trim()?.toLowerCase();
+    const mime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mimeRaw ?? "") ? mimeRaw : null;
     const label = url.endsWith("/library") ? "Library" : "Profile";
     const route = !res.url ? "path unavailable" : res.url.split(/[?#]/,1)[0] === url ? "expected path" : "other path";
     const meta = label + ": HTTP " + (Number(res.status) || "unknown") + ", " + route;
@@ -85,14 +87,21 @@
     if (/\btracklist-section\b/i.test(html)) flags.push("library section");
     if (/\bchartlist\b/i.test(html)) flags.push("track table");
     if (/\bchartlist-row--now-scrobbling\b/i.test(html)) flags.push("live row");
-    report(meta + ", " + html.length + " chars, " + (flags.join("/") || "no track markers"));
-    if (/<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html)) {
-      throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
-    }
     const title = fromHtml(/<title\b[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? "");
-    if (/captcha|verify|just a moment|access denied|log in|sign in/i.test(title)
-        || (typeof res.url === "string" && /\/(?:login|signin|challenge)(?:[/?#]|$)/i.test(res.url))) {
-      throw new Error("Last.fm did not return a public page to Revenge. Open your Last.fm profile in a private tab to compare.");
+    const maintenance = /<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html);
+    const verification = /\b(?:captcha|verif(?:y|ication)|just a moment|access denied)\b/i.test(title)
+      || /\/(?:cdn-cgi\/challenge-platform|captcha\/challenge)\b/i.test(html);
+    const signIn = /\b(?:log in|sign in)\b/i.test(title)
+      || (typeof res.url === "string" && /\/(?:login|signin)(?:[/?#]|$)/i.test(res.url));
+    const kind = verification ? "verification page" : signIn ? "sign-in page" : maintenance ? "maintenance page" : null;
+    const fingerprint = meta + ", " + html.length + " chars" + (mime ? ", " + mime : "")
+      + ", " + (flags.join("/") || "no track markers") + (kind ? ", " + kind : "");
+    report(kind && mime ? fingerprint.replace(", "+mime+", no track markers, "+kind, ", "+mime+", "+kind+", no track markers") : fingerprint);
+    if (maintenance) throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
+    if (verification || signIn) {
+      const error = new Error(verification ? "Last.fm returned a verification page to Revenge. Automatic checks paused." : "Last.fm asked Revenge to sign in. Automatic checks paused.");
+      error.pausePolling = true;
+      throw error;
     }
     return {html,title};
   }
@@ -160,7 +169,7 @@
 
   async function poll(run, cfg) {
     if (!active || revision !== run) return;
-    let deadline, local;
+    let deadline, local, pausePolling = false;
     const trace = [];
     try {
       if (cfg.preferSpotify && spotifyPlaying()) {
@@ -199,11 +208,12 @@
       failures = 0;
     } catch (error) {
       if (!active || revision !== run) return;
+      pausePolling = error?.pausePolling === true;
       failures++;
-      if (failures >= 2) { try { clear(); } catch {} }
+      if (pausePolling || failures >= 2) { try { clear(); } catch {} }
       // Never log the request URL, credentials, or raw network errors.
       const message = String(error?.message ?? "");
-      status = /^(Last\.fm (request failed|returned|rejected|is rate|did not|public)|Check the Last\.fm username)/.test(message)
+      status = /^(Last\.fm (request failed|returned|rejected|is rate|did not|public|asked)|Check the Last\.fm username)/.test(message)
         ? message : "Could not refresh presence. Retrying automatically.";
     } finally {
       if (deadline !== undefined) clearTimeout(deadline);
@@ -211,7 +221,7 @@
         request = undefined;
         requestDeadline = undefined;
         pageTrace = trace;
-        scheduled = setTimeout(() => { scheduled = undefined; void poll(run,cfg); },
+        if (!pausePolling) scheduled = setTimeout(() => { scheduled = undefined; void poll(run,cfg); },
           Math.min(300000,cfg.interval * 2 ** Math.max(0,Math.min(4,failures-1))));
       }
     }
@@ -255,7 +265,7 @@
       setFeedback(status);
     };
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
-      label("Last.fm for Revenge 0.1.5",{fontSize:21,fontWeight:"bold"}),
+      label("Last.fm for Revenge 0.1.6",{fontSize:21,fontWeight:"bold"}),
       input("Last.fm username",username,setUsername),
       input("Pro API key (optional; leave blank for public profile)",key,setKey,{secureTextEntry:true}),
       input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),
