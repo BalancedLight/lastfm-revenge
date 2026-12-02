@@ -7,9 +7,19 @@ Personal GPL-3.0 build based on [amsryq/letup](https://github.com/amsryq/letup/t
 - Polling is sequential, retries temporary errors, clears this plugin's own activity when playback stops, handles a missing artist or album, and cancels stale work on disable. Optional elapsed time measures time since the track was detected, not the actual playback position.
 - Reads **now playing from Last.fm**, not from Android's media session. Your player or scrobbler must send now-playing updates. First build deliberately omits album art rather than making presence depend on a second network call.
 
-## Install without publishing your repo
+## Quick install in classic Revenge
 
-Built plugin files are in `dist/Last.fm`. A private GitHub repository URL is not an install URL: the classic loader fetches the manifest and JS as ordinary requests without GitHub credentials. Do not put a GitHub token in an install URL.
+1. Disable the old Last.fm plugin.
+2. In Revenge, open **Settings → Plugins → +** and paste this URL:
+
+   `https://raw.githubusercontent.com/BalancedLight/lastfm-revenge/refs/heads/main/dist/Last.fm/`
+
+3. Open the new plugin's settings, enter your Last.fm username, and tap **Save & refresh**. Start a track in a player that sends a now-playing update to Last.fm. The default refresh interval is 20 seconds.
+
+## Optional local install
+
+
+Built plugin files are in `dist/Last.fm`. The regular GitHub repository page is not an install URL: the classic loader fetches the manifest and JS as ordinary requests without GitHub credentials. Do not put a GitHub token in an install URL.
 
 1. On a computer with Node.js and Android platform-tools, run `node serve.cjs` from this folder. The server only serves the two built files and binds to loopback by default.
 2. With the phone connected by USB and authorized for ADB, run `adb reverse tcp:8787 tcp:8787`.
