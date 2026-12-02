@@ -8,6 +8,7 @@
   const { React, ReactNative: RN, FluxDispatcher: flux } = metro.common;
   const storage = plugin.storage;
   const APP_ID = "1054951789318909972";
+  const VERSION = "0.1.7";
   const SOCKET = "Last.fm.Revenge.Personal";
   const h = React.createElement;
 
@@ -87,6 +88,8 @@
     if (/\btracklist-section\b/i.test(html)) flags.push("library section");
     if (/\bchartlist\b/i.test(html)) flags.push("track table");
     if (/\bchartlist-row--now-scrobbling\b/i.test(html)) flags.push("live row");
+    if (/\b(?:enable|requires?|turn on)\s+javascript\b/i.test(html)) flags.push("mentions JavaScript");
+    if (/<noscript\b/i.test(html)) flags.push("noscript tag");
     const title = fromHtml(/<title\b[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? "");
     const maintenance = /<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html);
     const verification = /\b(?:captcha|verif(?:y|ication)|just a moment|access denied)\b/i.test(title)
@@ -264,8 +267,20 @@
       restart();
       setFeedback(status);
     };
+    const copyLogs = async () => {
+      const lines = ["Last.fm for Revenge " + VERSION, status, ...pageTrace].join("\n");
+      try {
+        const clipboard = metro.common.clipboard ?? RN.Clipboard;
+        if (typeof clipboard?.setString === "function") {
+          await clipboard.setString(lines);
+          setFeedback("Logs copied.\n" + lines);
+          return;
+        }
+      } catch { /* Keep a selectable report if the clipboard module fails. */ }
+      setFeedback("Clipboard unavailable. Press and hold the report to copy it.\n" + lines);
+    };
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
-      label("Last.fm for Revenge 0.1.6",{fontSize:21,fontWeight:"bold"}),
+      label("Last.fm for Revenge " + VERSION,{fontSize:21,fontWeight:"bold"}),
       input("Last.fm username",username,setUsername),
       input("Pro API key (optional; leave blank for public profile)",key,setKey,{secureTextEntry:true}),
       input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),
@@ -273,7 +288,8 @@
       button("Prefer Spotify status: "+(spotify?"On":"Off"),()=>setSpotify(!spotify)),
       button("Save & refresh",save),
       button("Check latest result",()=>setFeedback([status, ...pageTrace].join("\n"))),
-      label(feedback || [status, ...pageTrace].join("\n")),
+      button("Copy logs",copyLogs),
+      h(RN.Text,{selectable:true,style:{color:fg,fontSize:15,marginBottom:8}},feedback || [status, ...pageTrace].join("\n")),
       label("Your current track can appear to other Discord users according to your activity privacy settings."));
   }
 

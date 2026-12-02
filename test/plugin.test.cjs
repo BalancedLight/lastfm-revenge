@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const src = fs.readFileSync('dist/Last.fm/index.js', 'utf8');
 const track = (name='Reconciliation', nowplaying='true') => ({recenttracks:{track:[{name, artist:{'#text':'Mesmer'}, '@attr':{nowplaying}}]}});
 const response = (body) => ({ok:true,json:async()=>body});
-async function setup({storage={username:'listener',apiKey:'a'.repeat(32)}, fetcher=async()=>response(track()), spotify=()=>false, user=()=>({})}={}) {
+async function setup({storage={username:'listener',apiKey:'a'.repeat(32)}, fetcher=async()=>response(track()), spotify=()=>false, user=()=>({}), clipboard}={}) {
   const events=[], timers=new Map(), subscriptions=new Map(); let next=0;
   const common = {
+    clipboard,
     React:{createElement:(type,props,...children)=>({type,props,children}),useState:x=>[x,()=>{}]},
     ReactNative:{View:'View',ScrollView:'ScrollView',Text:'Text',TextInput:'TextInput',Pressable:'Pressable'},
     FluxDispatcher:{dispatch:e=>events.push(e),subscribe:(e,c)=>subscriptions.set(e,c),unsubscribe:(e,c)=>{if(subscriptions.get(e)===c) subscriptions.delete(e)}}
@@ -115,4 +116,15 @@ test('public profile requests HTML and classifies short verification replies wit
   const view=JSON.stringify(x.plugin.settings());
   assert.match(view,/text\/html, verification page/);
   assert.doesNotMatch(view,/Do not print this body/);
+});
+test('Copy logs copies the latest safe profile summary but not the username, URL or body',async()=>{
+  let copied;
+  const x=await setup({storage:{username:'private-user-123'},clipboard:{setString:s=>{copied=s;}},fetcher:async()=>({ok:true,status:200,url:'https://www.last.fm/other?secret=dont-show',text:async()=>'<html><title>Example</title><noscript>Please enable JavaScript</noscript>private-body</html>'})});
+  const button=x.plugin.settings().children.find(n=>n?.type==='Pressable' && n.children[0].children[0]==='Copy logs');
+  assert.ok(button);
+  await button.props.onPress();
+  assert.match(copied,/Last\.fm for Revenge 0\.1\.7/);
+  assert.match(copied,/Profile: HTTP 200/);
+  assert.match(copied,/mentions JavaScript/);
+  assert.doesNotMatch(copied,/private-user-123|dont-show|private-body|<noscript>/);
 });
