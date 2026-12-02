@@ -72,10 +72,15 @@
     const url = "https://www.last.fm/user/" + encodeURIComponent(cfg.username);
     const res = await fetch(url, {signal,credentials:"omit",cache:"no-store"});
     if (res.status === 404) throw new Error("Check the Last.fm username.");
+    if (res.status === 429) throw new Error("Last.fm is rate limiting requests.");
+    if (res.status >= 500 && res.status <= 600) throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
     if (!res.ok) throw new Error("Last.fm public profile request failed (HTTP " + Number(res.status) + ").");
     const html = await res.text();
+    if (/<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html)) {
+      throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
+    }
     const section = /<section\b[^>]*\bid=["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(html)?.[1];
-    if (!section) throw new Error("Last.fm public Recent Tracks is unavailable. Check your profile visibility.");
+    if (!section) throw new Error("Last.fm returned a page without Recent Tracks. This does not mean your profile is private. Retrying automatically.");
     const rows = section.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi);
     for (const [,attrs,body] of rows) {
       const classes = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(attrs)?.[2]?.split(/\s+/) ?? [];

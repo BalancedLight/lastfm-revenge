@@ -1,6 +1,6 @@
 {
   "name": "Last.fm for Revenge",
-  "description": "Show the current Last.fm song in Discord. Personal build 0.1.1.",
+  "description": "Show the current Last.fm song in Discord. Personal build 0.1.2.",
   "authors": [
     {
       "name": "amsryq (upstream), personal Revenge port",
@@ -8,7 +8,7 @@
     }
   ],
   "main": "index.js",
-  "hash": "c3949d9a6e06a7d7b20465f2bd5646ce7a08488736addf96b3c1370b5894af70",
+  "hash": "ca5b79021546517dcb68cf1b9a95d2efd66280d7d1776109322b4cad16784472",
   "vendetta": {
     "icon": "ic_stage_music"
   }

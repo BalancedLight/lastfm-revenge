@@ -74,3 +74,8 @@ test('Pro-required API reply falls back to public profile',async()=>{
   const x=await setup({fetcher:async url=>{calls.push(url);return calls.length===1?{ok:false,status:403,json:async()=>({error:33})}:{ok:true,text:async()=>publicPage()}}});
   assert.equal(calls.length,2);assert.equal(x.events[0].activity.name,'You & I ♥');
 });
+test('maintenance HTML served with HTTP 200 is not a privacy warning',async()=>{
+  const x=await setup({storage:{username:'listener'},fetcher:async()=>({ok:true,text:async()=>'<title>Last.fm - Temporarily Unavailable</title><h1>Temporarily unavailable</h1>'})});
+  assert.match(JSON.stringify(x.plugin.settings()),/temporarily unavailable/i);
+  assert.doesNotMatch(JSON.stringify(x.plugin.settings()),/check your profile visibility/i);
+});
