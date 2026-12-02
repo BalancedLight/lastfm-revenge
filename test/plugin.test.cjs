@@ -79,3 +79,14 @@ test('maintenance HTML served with HTTP 200 is not a privacy warning',async()=>{
   assert.match(JSON.stringify(x.plugin.settings()),/temporarily unavailable/i);
   assert.doesNotMatch(JSON.stringify(x.plugin.settings()),/check your profile visibility/i);
 });
+test('an unrecognized profile page tries the public library without using old scrobbles',async()=>{
+  let playing=true;
+  const requests=[];
+  const x=await setup({storage:{username:'listener'},fetcher:async(url)=>{
+    requests.push(url);
+    return {ok:true,text:async()=>url.endsWith('/library')?
+      publicPage(playing).replace('id="recent-tracks-section"','class="tracklist-section"'):'<html><title>Listener | Last.fm</title></html>'};
+  }});
+  assert.equal(requests.length,2); assert.equal(x.events[0].activity.name,'You & I ♥');
+  playing=false;await x.poll();assert.equal(x.events.at(-1).activity,null);
+});

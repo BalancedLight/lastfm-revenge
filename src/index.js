@@ -68,8 +68,7 @@
     }).replace(/\s+/g," "));
   }
 
-  async function fetchPublicTrack(cfg, signal) {
-    const url = "https://www.last.fm/user/" + encodeURIComponent(cfg.username);
+  async function readPublicPage(url, signal) {
     const res = await fetch(url, {signal,credentials:"omit",cache:"no-store"});
     if (res.status === 404) throw new Error("Check the Last.fm username.");
     if (res.status === 429) throw new Error("Last.fm is rate limiting requests.");
@@ -79,8 +78,23 @@
     if (/<(?:title|h1)\b[^>]*>[^<]*temporarily unavailable/i.test(html)) {
       throw new Error("Last.fm public profile is temporarily unavailable. Retrying automatically.");
     }
-    const section = /<section\b[^>]*\bid=["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(html)?.[1];
-    if (!section) throw new Error("Last.fm returned a page without Recent Tracks. This does not mean your profile is private. Retrying automatically.");
+    const title = fromHtml(/<title\b[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? "");
+    if (/captcha|verify|just a moment|access denied|log in|sign in/i.test(title)
+        || (typeof res.url === "string" && /\/(?:login|signin|challenge)(?:[/?#]|$)/i.test(res.url))) {
+      throw new Error("Last.fm did not return a public page to Revenge. Open your Last.fm profile in a private tab to compare.");
+    }
+    return {html,title};
+  }
+
+  async function fetchPublicTrack(cfg, signal) {
+    const url = "https://www.last.fm/user/" + encodeURIComponent(cfg.username);
+    const profile = await readPublicPage(url, signal);
+    let section = /<section\b[^>]*\bid\s*=\s*["']recent-tracks-section["'][^>]*>([\s\S]*?)<\/section>/i.exec(profile.html)?.[1];
+    if (section == null && /\|\s*Last\.fm$/i.test(profile.title)) {
+      const library = await readPublicPage(url + "/library", signal);
+      section = /<section\b[^>]*\bclass\s*=\s*["'][^"']*\btracklist-section\b[^"']*["'][^>]*>([\s\S]*?)<\/section>/i.exec(library.html)?.[1];
+    }
+    if (section == null) throw new Error("Last.fm returned a page without readable Recent Tracks. Open your profile in a private tab while playing a track to compare.");
     const rows = section.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi);
     for (const [,attrs,body] of rows) {
       const classes = /\bclass\s*=\s*(["'])([\s\S]*?)\1/i.exec(attrs)?.[2]?.split(/\s+/) ?? [];
