@@ -1,7 +1,7 @@
 const a=require("node:assert/strict"), vm=require("node:vm"), fs=require("node:fs"), {test}=require("node:test");
 const js=fs.readFileSync(__dirname+"/index.js","utf8");
 function harness() {
- const events=[], timers=new Map(), requests=[];
+ const events=[], timers=new Map(), requests=[], assets=[], storage={};
  let n=0, calls=0, reconnect;
  class Xhr {
   open(method,url){a.equal(method,"GET");a.equal(url,"content://com.crane.notivault.presence/current")}
@@ -12,9 +12,9 @@ function harness() {
  const context={Blob:function(){}, XMLHttpRequest:Xhr,FileReader:Reader,
   setTimeout:(fn,ms)=>{timers.set(++n,{fn,ms});return n;},clearTimeout:id=>timers.delete(id)};
  const plugin=vm.runInNewContext("vendetta=>{return "+js+"}\n//# sourceURL=https://example.invalid/Android-Music-Presence/",context)({
-  metro:{common:{React:{},ReactNative:{},FluxDispatcher:{dispatch:v=>events.push(v),subscribe:(event,fn)=>{reconnect=fn;},unsubscribe(){}}},findByProps(){calls++;}}
+  plugin:{storage}, metro:{common:{React:{},ReactNative:{},FluxDispatcher:{dispatch:v=>events.push(v),subscribe:(event,fn)=>{reconnect=fn;},unsubscribe(){}}},findByProps(name){calls++;if(name==="getAssetIds")return {fetchAssetIds:(id,urls)=>new Promise(resolve=>assets.push(resolve))};}}
  });
- return {plugin,events,requests, reconnect:()=>reconnect(), reply(data){
+ return {plugin,events,requests,assets,storage, reconnect:()=>reconnect(), reply(data){
   const req=requests.at(-1);req.status=0;req.response=JSON.stringify(data);req.onload();
  }, tick(ms=4000){const e=[...timers.entries()].find(([,t])=>t.ms===ms);a.ok(e);timers.delete(e[0]);e[1].fn();}};
 }
@@ -39,4 +39,17 @@ test("timeout clears and polling continues",()=>{
 test("reconnect followed by idle still clears the last published activity",()=>{
  const h=harness();h.plugin.onLoad();h.reply({status:"playing",title:"Song A",artist:"Artist A"});
  h.reconnect();h.tick();h.reply({status:"idle"});a.equal(h.events[1].activity,null);
+});
+test("album is shown on the activity without cover or an external request",()=>{
+ const h=harness();h.plugin.onLoad();h.reply({status:"playing",title:"Song",artist:"Artist",album:"Album"});
+ a.equal(h.events[0].activity.state,"Artist · Album");a.equal(h.events[0].activity.assets,undefined);a.equal(h.assets.length,0);
+});
+test("saved cover is resolved once, and a late result cannot overwrite an inactive track",async()=>{
+ const h=harness();h.storage.covers={[JSON.stringify(["Artist","Album"])]: "https://i.example.org/cover.png"};
+ h.plugin.onLoad();const track={status:"playing",title:"Song",artist:"Artist",album:"Album"};h.reply(track);
+ a.equal(h.assets.length,1);h.assets[0](["mp:external/test"]);await new Promise(setImmediate);
+ h.tick();h.reply(track);a.equal(h.events.at(-1).activity.assets.large_image,"mp:external/test");a.equal(h.events.at(-1).activity.assets.large_text,"Album");
+ h.storage.covers={[JSON.stringify(["Artist","Second"])]: "https://i.example.org/next.png"};
+ h.tick();h.reply({...track,album:"Second"});a.equal(h.assets.length,2);h.tick();h.reply({status:"idle"});
+ h.assets[1](["mp:external/late"]);await new Promise(setImmediate);a.equal(h.events.at(-1).activity,null);
 });

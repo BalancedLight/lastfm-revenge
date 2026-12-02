@@ -1,9 +1,9 @@
 {
   "name": "Android Music Presence",
-  "description": "0.1.0. Show an opted-in NotiVault music source in Discord.",
+  "description": "0.1.1. Show the current song, album and optional cover artwork.",
   "authors": [],
   "main": "index.js",
-  "hash": "0f72d48deb00ce913af9493f41d76fc2677d7a60b3ef3345aff499359c1513f5",
+  "hash": "ff80325cc8cc3a09dd52c667e33e9dacfa063741b979cbc9f829325fc411e54e",
   "vendetta": {
     "icon": "ic_stage_music"
   }
