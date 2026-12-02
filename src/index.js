@@ -8,7 +8,7 @@
   const { React, ReactNative: RN, FluxDispatcher: flux } = metro.common;
   const storage = plugin.storage;
   const APP_ID = "1054951789318909972";
-  const VERSION = "0.1.7";
+  const VERSION = "0.1.8";
   const SOCKET = "Last.fm.Revenge.Personal";
   const h = React.createElement;
 
@@ -267,17 +267,19 @@
       restart();
       setFeedback(status);
     };
-    const copyLogs = async () => {
+    const copyLogs = () => {
       const lines = ["Last.fm for Revenge " + VERSION, status, ...pageTrace].join("\n");
+      const fallback = () => setFeedback("Clipboard unavailable. Press and hold the report to copy it.\n" + lines);
       try {
         const clipboard = metro.common.clipboard ?? RN.Clipboard;
         if (typeof clipboard?.setString === "function") {
-          await clipboard.setString(lines);
-          setFeedback("Logs copied.\n" + lines);
-          return;
+          return Promise.resolve(clipboard.setString(lines)).then(
+            () => setFeedback("Logs copied.\n" + lines),
+            fallback
+          );
         }
       } catch { /* Keep a selectable report if the clipboard module fails. */ }
-      setFeedback("Clipboard unavailable. Press and hold the report to copy it.\n" + lines);
+      fallback();
     };
     return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
       label("Last.fm for Revenge " + VERSION,{fontSize:21,fontWeight:"bold"}),

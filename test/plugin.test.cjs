@@ -123,8 +123,11 @@ test('Copy logs copies the latest safe profile summary but not the username, URL
   const button=x.plugin.settings().children.find(n=>n?.type==='Pressable' && n.children[0].children[0]==='Copy logs');
   assert.ok(button);
   await button.props.onPress();
-  assert.match(copied,/Last\.fm for Revenge 0\.1\.7/);
+  assert.match(copied,/Last\.fm for Revenge 0\.1\.8/);
   assert.match(copied,/Profile: HTTP 200/);
   assert.match(copied,/mentions JavaScript/);
   assert.doesNotMatch(copied,/private-user-123|dont-show|private-body|<noscript>/);
+});
+test('classic Revenge bundle avoids unsupported async arrow syntax',()=>{
+  assert.doesNotMatch(src,/\basync\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/);
 });
