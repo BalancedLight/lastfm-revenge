@@ -1,9 +1,13 @@
 {
   "name": "Android Music Presence",
-  "description": "0.1.4. Show song, artist, and album on separate lines, with automatic artwork.",
-  "authors": [],
+  "description": "0.1.5. Automatic album art with artist, album, and artwork display settings.",
+  "authors": [
+    {
+      "name": "BalancedLight"
+    }
+  ],
   "main": "index.js",
-  "hash": "b8ec0188e420865ce21a6bebc6517456b83f3b4ad960b3302821565a54349e91",
+  "hash": "eda79935b715fbce0405ea1b2c29ddc18c53abef6d7c51782d8207a174d70c11",
   "vendetta": {
     "icon": "ic_stage_music"
   }

@@ -5,6 +5,8 @@
   var URI = "content://com.crane.notivault.presence/current";
   var active = false, timer, cancelRead, key = "", status = "Waiting for NotiVault.";
   var connection, republish = false;
+  var preferences=vendetta.plugin && vendetta.plugin.storage || {};
+  function enabled(name) { return preferences[name]!==false; }
   var APP_ID="1054951789318909972";
   var lastUrl="", coverAsset="", coverRetry=0;
   function checkedUrl(value) {
@@ -35,20 +37,24 @@
   function receive(data) {
     var title = tidy(data && data.title), artist = tidy(data && data.artist), album=tidy(data && data.album);
     if (data && data.status === "playing" && title) {
-      var url=checkedUrl(data.coverUrl), asset=assetFor(url);
-      var byLine=artist?"by "+artist:"", onLine=album?"on "+album:"";
-      var next = JSON.stringify([title,byLine,onLine,asset]);
+      var url=enabled("showArtwork")?checkedUrl(data.coverUrl):"", asset=assetFor(url);
+      var byLine=artist&&enabled("showArtist")?"by "+artist:"";
+      var onLine=album&&enabled("showAlbum")?"on "+album:"";
+      var second=asset ? byLine : (byLine && onLine ? byLine+" · "+onLine : byLine||onLine);
+      var next = JSON.stringify([title,second,onLine,asset]);
       if (republish || key !== next) {
-        var activity={name:title,type:2,status_display_type:0,application_id:APP_ID,flags:0};
-        if(byLine)activity.details=byLine.slice(0,128);
-        if(onLine)activity.state=onLine.slice(0,128);
-        if(asset)activity.assets={large_image:asset,large_text:"Album artwork"};
+        var activity={name:title,details:title.slice(0,128),type:2,status_display_type:0,application_id:APP_ID,flags:0};
+        if(second)activity.state=second.slice(0,128);
+        if(asset) {
+          activity.assets={large_image:asset};
+          if(onLine)activity.assets.large_text=onLine.slice(0,128);
+        }
         dispatch(activity);
         key = next;
         republish = false;
       }
       status = "Publishing: " + title + (byLine ? "\n"+byLine : "") + (onLine ? "\n"+onLine : "") + (album?"":"\nNo album tag received from the player.") +
-        (asset?"\nCover sent to Discord.":url?"\nWaiting for Discord to resolve the cover.":
+        (!enabled("showArtwork")?"\nArtwork hidden.":asset?"\nCover sent to Discord.":url?"\nWaiting for Discord to resolve the cover.":
           data.coverStatus==="uploading"?"\nUploading cover to your relay.":
           data.coverStatus==="no_cover"?"\nThe player supplied no cover.":
           data.coverStatus==="bad_key"?"\nThe relay rejected its upload key.":
@@ -129,8 +135,20 @@
     },[]);
     var dark = typeof RN.useColorScheme === "function" && RN.useColorScheme() === "dark";
     var fg=dark?"#f2f3f5":"#17191c";
+    var redraw=React.useState(0);
+    function toggle(label,field) {
+      return h(RN.View,{style:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:10}},
+        h(RN.Text,{style:{color:fg}},label),
+        h(RN.Switch,{accessibilityLabel:label,value:enabled(field),onValueChange:function(value){
+          preferences[field]=value;republish=true;redraw[1](function(n){return n+1;});
+        }}));
+    }
     return h(RN.ScrollView,{contentContainerStyle:{padding:16}},
-      h(RN.Text,{selectable:true,style:{color:fg}},ui[0]));
+      h(RN.Text,{selectable:true,style:{color:fg,marginBottom:12}},ui[0]),
+      toggle("Show artist","showArtist"),
+      toggle("Show album","showAlbum"),
+      toggle("Show cover artwork","showArtwork"),
+      h(RN.Text,{style:{color:fg,marginTop:10}},"Artwork is automatic when the NotiVault relay is configured. Turn off uploads in NotiVault."));
 
   }
   return {settings:settings,onLoad:function () {
