@@ -1,0 +1,57 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const src = fs.readFileSync('dist/Last.fm/index.js', 'utf8');
+const track = (name='Reconciliation', nowplaying='true') => ({recenttracks:{track:[{name, artist:{'#text':'Mesmer'}, '@attr':{nowplaying}}]}});
+const response = (body) => ({ok:true,json:async()=>body});
+async function setup({storage={username:'listener',apiKey:'a'.repeat(32)}, fetcher=async()=>response(track()), spotify=()=>false, user=()=>({})}={}) {
+  const events=[], timers=new Map(), subscriptions=new Map(); let next=0;
+  const common = {
+    React:{createElement:(type,props,...children)=>({type,props,children}),useState:x=>[x,()=>{}]},
+    ReactNative:{View:'View',ScrollView:'ScrollView',Text:'Text',TextInput:'TextInput',Pressable:'Pressable'},
+    FluxDispatcher:{dispatch:e=>events.push(e),subscribe:(e,c)=>subscriptions.set(e,c),unsubscribe:(e,c)=>{if(subscriptions.get(e)===c) subscriptions.delete(e)}}
+  };
+  const metro = {common,findByProps:()=>undefined,findByStoreName:n=>n==='UserStore'?{getCurrentUser:user}:{getActivities:()=>spotify()?[{type:2,sync_id:'spotify'}]:[]}};
+  const context = {URLSearchParams,AbortController,fetch:fetcher,setTimeout:(f,ms)=>{timers.set(++next,{f,ms});return next},clearTimeout:i=>timers.delete(i)};
+  const plugin = vm.runInNewContext('vendetta=>{return '+src+'}',context)({metro,plugin:{storage}});
+  const settle = () => new Promise(resolve=>setImmediate(resolve));
+  const poll = async()=>{const pair=[...timers].find(([,v])=>v.ms>=15000);assert.ok(pair);timers.delete(pair[0]);pair[1].f();await settle();};
+  plugin.onLoad();await settle();
+  return {plugin,events,timers,subscriptions,poll,settle,storage};
+}
+test('classic loader exports native settings and publishes the actual title as Listening',async()=>{
+  const x=await setup(), a=x.events[0].activity;
+  assert.equal(a.type,2); assert.equal(a.name,'Reconciliation');assert.equal(a.details,a.name);assert.equal(a.state,'Mesmer');assert.equal(a.status_display_type,1);
+  assert.equal(x.plugin.settings().type,'ScrollView');
+});
+test('unchanged track does not republish; stops and resumes same song',async()=>{
+  let state='true';const x=await setup({fetcher:async()=>response(track('Song',state))});
+  await x.poll();assert.equal(x.events.length,1);
+  state='false';await x.poll();assert.equal(x.events.at(-1).activity,null);
+  state='true';await x.poll();assert.equal(x.events.at(-1).activity.name,'Song');
+});
+test('temporary failures do not permanently stop polling',async()=>{
+  let failed=false;const x=await setup({fetcher:async()=>failed?{ok:false,status:503}:response(track('Song'))});
+  failed=true;await x.poll();assert.equal(x.events.length,1);await x.poll();assert.equal(x.events.at(-1).activity,null);
+  for(let i=0;i<4;i++)await x.poll();failed=false;await x.poll();assert.equal(x.events.at(-1).activity.name,'Song');
+});
+test('disabling during fetch prevents stale activity and cancels timers',async()=>{
+  let resolve;const x=await setup({fetcher:()=>new Promise(r=>{resolve=r})});
+  x.plugin.onUnload();assert.equal(x.timers.size,0);resolve(response(track()));await x.settle();
+  assert.equal(x.events.length,0);assert.equal(x.timers.size,0);
+});
+test('Spotify clears only this plugin and allows same track to return',async()=>{
+  let playing=false;const x=await setup({spotify:()=>playing});playing=true;await x.poll();assert.equal(x.events.at(-1).activity,null);assert.equal(x.events.at(-1).socketId,x.events[0].socketId);
+  playing=false;await x.poll();assert.equal(x.events.at(-1).activity.name,'Reconciliation');
+});
+test('connection subscription is removed on unload',async()=>{
+  const x=await setup({user:()=>null});assert.ok(x.subscriptions.has('CONNECTION_OPEN'));x.plugin.onUnload();assert.equal(x.subscriptions.size,0);
+});
+test('a newer track wins without optional album data and uses epoch milliseconds',async()=>{
+  let name='First';const x=await setup({storage:{username:'listener',apiKey:'a'.repeat(32),showTimestamp:true}, fetcher:async()=>response(track(name))});assert.ok(x.events[0].activity.timestamps.start>1e12);
+  name='Second';await x.poll();assert.equal(x.events.at(-1).activity.name,'Second');
+});
+test('missing setup does not send network requests; settings remains accessible',async()=>{
+  let calls=0;const x=await setup({storage:{},fetcher:async()=>{calls++;return response(track())}});assert.equal(calls,0);assert.equal(x.plugin.settings().type,'ScrollView');
+});

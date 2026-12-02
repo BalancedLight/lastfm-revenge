@@ -1,0 +1,210 @@
+(/*!
+ * Last.fm for Revenge. Based on amsryq/letup's Last.fm plugin.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+(function () {
+  "use strict";
+  const { metro, plugin } = vendetta;
+  const { React, ReactNative: RN, FluxDispatcher: flux } = metro.common;
+  const storage = plugin.storage;
+  const APP_ID = "1054951789318909972";
+  const SOCKET = "Last.fm.Revenge.Personal";
+  // Public app key already shipped in upstream. An optional personal key can replace it.
+  const DEFAULT_KEY = "014ffe8a614370f000d85d95ec30e1be";
+  const h = React.createElement;
+
+  let active = false, revision = 0, scheduled, request, requestDeadline, connection;
+  let published = null, lastKey = "", failures = 0;
+  let status = "Enter a Last.fm username to get started.";
+  const clean = value => typeof value === "string" ? Array.from(value.trim()).slice(0, 128).join("") : "";
+  const lookupStore = name => { try { return metro.findByStoreName(name); } catch { return undefined; } };
+  const config = () => ({
+    username: clean(storage.username),
+    apiKey: clean(storage.apiKey) || DEFAULT_KEY,
+    interval: Math.max(15, Math.min(120, Math.round(Number(storage.interval) || 20))) * 1000,
+    showTimestamp: storage.showTimestamp === true,
+    preferSpotify: storage.preferSpotify !== false,
+  });
+
+  function publish(activity) {
+    flux.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", activity, pid: 2312, socketId: SOCKET });
+    published = activity;
+  }
+
+  function clear() {
+    lastKey = "";
+    if (published !== null) publish(null);
+  }
+
+  function cancel() {
+    revision++;
+    if (scheduled !== undefined) clearTimeout(scheduled);
+    scheduled = undefined;
+    if (requestDeadline !== undefined) clearTimeout(requestDeadline);
+    requestDeadline = undefined;
+    request?.abort();
+    request = undefined;
+  }
+
+  function disconnect() {
+    if (!connection) return;
+    const cb = connection;
+    connection = undefined;
+    flux.unsubscribe?.("CONNECTION_OPEN", cb);
+  }
+
+  function spotifyPlaying() {
+    try {
+      const store = lookupStore("SelfPresenceStore");
+      const isSpotify = a => a?.type === 2 && Boolean(a.sync_id) && a.application_id !== APP_ID;
+      return Boolean(store?.findActivity?.(isSpotify) ?? store?.getActivities?.()?.some?.(isSpotify));
+    } catch { return false; }
+  }
+
+  async function fetchTrack(cfg, signal) {
+    const query = new URLSearchParams({method:"user.getrecenttracks",user:cfg.username,api_key:cfg.apiKey,format:"json",limit:"1"});
+    const res = await fetch("https://ws.audioscrobbler.com/2.0/?" + query.toString(), {signal});
+    if (!res.ok) throw new Error("Last.fm request failed (HTTP " + Number(res.status) + ").");
+    const json = await res.json();
+    if (json?.error) {
+      const hints = {6:"Check the Last.fm username.",10:"Last.fm rejected the API key. Try your own key in Settings.",29:"Last.fm is rate limiting requests."};
+      throw new Error(hints[json.error] || "Last.fm returned an API error.");
+    }
+    const tracks = json?.recenttracks?.track;
+    if (!Array.isArray(tracks)) throw new Error("Last.fm returned an unexpected response.");
+    const t = tracks.find(item => item?.["@attr"]?.nowplaying === "true" || item?.["@attr"]?.nowplaying === true);
+    if (!t) return null;
+    const name = clean(t.name);
+    if (!name) throw new Error("Last.fm returned a track without a title.");
+    return { name, artist:clean(t.artist?.["#text"] ?? t.artist?.name ?? t.artist), album:clean(t.album?.["#text"] ?? t.album) };
+  }
+
+  async function poll(run, cfg) {
+    if (!active || revision !== run) return;
+    let deadline, local;
+    try {
+      if (cfg.preferSpotify && spotifyPlaying()) {
+        clear();
+        failures = 0;
+        status = "Spotify presence is active.";
+        return;
+      }
+      local = typeof AbortController === "function" ? new AbortController() : undefined;
+      request = local;
+      const timeout = new Promise((_, reject) => {
+        requestDeadline = deadline = setTimeout(() => {
+          reject(new Error("Last.fm did not respond in time."));
+          local?.abort();
+        }, 10000);
+      });
+      const track = await Promise.race([fetchTrack(cfg, local?.signal),timeout]);
+      if (!active || revision !== run) return;
+      if (!track || (cfg.preferSpotify && spotifyPlaying())) {
+        clear();
+        status = track ? "Spotify presence is active." : "Last.fm reports no track playing.";
+      } else {
+        const key = JSON.stringify([track.name, track.artist, track.album]);
+        if (key !== lastKey) {
+          const activity = {
+            name: track.name, details: track.name, type: 2, status_display_type: 1,
+            application_id: APP_ID, flags: 0,
+          };
+          if (track.artist) activity.state = track.artist;
+          if (cfg.showTimestamp) activity.timestamps = {start:Date.now()};
+          publish(activity);
+          lastKey = key;
+        }
+        status = "Activity sent to Discord.";
+      }
+      failures = 0;
+    } catch (error) {
+      if (!active || revision !== run) return;
+      failures++;
+      if (failures >= 2) { try { clear(); } catch {} }
+      // Never log the request URL, credentials, or raw network errors.
+      const message = String(error?.message ?? "");
+      status = /^(Last\.fm (request failed|returned|rejected|is rate|did not)|Check the Last\.fm username)/.test(message)
+        ? message : "Could not refresh presence. Retrying automatically.";
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
+      if (active && revision === run) {
+        request = undefined;
+        requestDeadline = undefined;
+        scheduled = setTimeout(() => { scheduled = undefined; void poll(run,cfg); },
+          Math.min(300000,cfg.interval * 2 ** Math.max(0,Math.min(4,failures-1))));
+      }
+    }
+  }
+
+  function restart() {
+    cancel();
+    try { clear(); } catch {}
+    failures = 0;
+    if (!active) return;
+    const cfg = config();
+    if (!cfg.username) { status = "Enter a Last.fm username to get started."; return; }
+    if (!/^[a-f\d]{32}$/i.test(cfg.apiKey)) { status = "The Last.fm API key must be 32 hexadecimal characters."; return; }
+    if (connection) { status = "Waiting for Discord to connect."; return; }
+    status = "Checking Last.fm…";
+    void poll(revision, cfg);
+  }
+
+  function Settings() {
+    const [username, setUsername] = React.useState(storage.username ?? "");
+    const [key, setKey] = React.useState(storage.apiKey ?? "");
+    const [interval, setIntervalValue] = React.useState(String(storage.interval ?? 20));
+    const [elapsed, setElapsed] = React.useState(storage.showTimestamp === true);
+    const [spotify, setSpotify] = React.useState(storage.preferSpotify !== false);
+    const [feedback, setFeedback] = React.useState("");
+    const dark = (RN.useColorScheme?.() ?? "dark") === "dark";
+    const fg = dark ? "#f2f3f5" : "#17191c";
+    const surface = dark ? "#2b2d31" : "#e8e9ed";
+    const label = (content, extra={}) => h(RN.Text,{style:{color:fg,fontSize:15,marginBottom:8,...extra}},content);
+    const input = (title,value,onChangeText,extra={}) => h(RN.View,{style:{marginBottom:16}},
+      label(title), h(RN.TextInput,{value,onChangeText,autoCapitalize:"none",autoCorrect:false,accessibilityLabel:title,
+        style:{color:fg,backgroundColor:surface,padding:12,borderRadius:8},...extra}));
+    const button = (title,onPress) => h(RN.Pressable,{onPress,accessibilityRole:"button",style:{padding:12,marginBottom:8,borderRadius:8,backgroundColor:"#4752c4"}},
+      h(RN.Text,{style:{color:"#fff",fontSize:15}},title));
+    const save = () => {
+      if (key.trim() && !/^[a-f\d]{32}$/i.test(key.trim())) { setFeedback("Enter a 32-character Last.fm API key or leave it blank."); return; }
+      if (!Number.isInteger(Number(interval)) || Number(interval)<15 || Number(interval)>120) { setFeedback("Pick a refresh interval between 15 and 120 seconds."); return; }
+      storage.username=username.trim(); storage.apiKey=key.trim(); storage.interval=Number(interval);
+      storage.showTimestamp=elapsed; storage.preferSpotify=spotify;
+      restart();
+      setFeedback(status);
+    };
+    return h(RN.ScrollView,{contentContainerStyle:{padding:16},keyboardShouldPersistTaps:"handled"},
+      label("Last.fm for Revenge",{fontSize:21,fontWeight:"bold"}),
+      input("Last.fm username",username,setUsername),
+      input("Personal Last.fm API key (optional)",key,setKey,{secureTextEntry:true}),
+      input("Refresh interval (15–120 seconds)",interval,setIntervalValue,{keyboardType:"number-pad"}),
+      button("Show time since detected: "+(elapsed?"On":"Off"),()=>setElapsed(!elapsed)),
+      button("Prefer Spotify status: "+(spotify?"On":"Off"),()=>setSpotify(!spotify)),
+      button("Save & refresh",save),
+      button("Check latest result",()=>setFeedback(status)),
+      label(feedback || status),
+      label("Your current track can appear to other Discord users according to your activity privacy settings."));
+  }
+
+  return {
+    settings:Settings,
+    onLoad() {
+      if (active) return;
+      active = true;
+      // The legacy plugin initializes the activity module before dispatching.
+      try { metro.findByProps("SET_ACTIVITY"); } catch {}
+      const users = lookupStore("UserStore");
+      if (users?.getCurrentUser && !users.getCurrentUser() && flux.subscribe) {
+        connection = () => { disconnect(); restart(); };
+        flux.subscribe("CONNECTION_OPEN",connection);
+      }
+      restart();
+    },
+    onUnload() {
+      active = false;
+      cancel();
+      disconnect();
+      try { clear(); } catch {}
+    },
+  };
+})())
